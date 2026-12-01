@@ -1163,6 +1163,41 @@ describe("gemini", () => {
     const fenced = await transcribeGemini(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
     expect(fenced.segments).toEqual([{ startMs: 0, endMs: 2000, text: "Fenced ```code``` reply" }]);
   });
+    const answer = { language: "en", segments: [{ start: 0.5, end: 2, text: "Hello." }] };
+  const withParts = (parts: Array<{ text?: string; thought?: boolean }>) => ({ candidates: [{ content: { parts } }] });
+
+  it("ignores a thought part before the JSON answer", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, withParts([{ thought: true, text: "Let me listen carefully." }, { text: JSON.stringify(answer) }])),
+    );
+    const r = await transcribeGemini(await audioInput(3), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([{ startMs: 500, endMs: 2000, text: "Hello." }]);
+    expect(r.language).toBe("en");
+  });
+
+  it("ignores thought parts between and after the answer parts", async () => {
+    const text = JSON.stringify(answer);
+    server = await fakeServer((_req, res) =>
+      json(res, withParts([
+        { text: text.slice(0, 20) },
+        { thought: true, text: "reasoning in the middle" },
+        { text: text.slice(20) },
+        { thought: true, text: "reasoning at the end" },
+      ])),
+    );
+    const r = await transcribeGemini(await audioInput(3), { apiKey: KEY, baseUrl: server.url });
+    expect(r.segments).toEqual([{ startMs: 500, endMs: 2000, text: "Hello." }]);
+  });
+
+  it("rejects a reply that has only thought parts", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, withParts([{ thought: true, text: JSON.stringify({ segments: [{ start: 0, end: 1, text: SECRET_TEXT }] }) }])),
+    );
+    const err = await transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/the answer had no transcript/);
+    expect((err as Error).message).not.toContain(SECRET_TEXT);
+  });
 
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { error: { message: SECRET_TEXT } }, 400));
